@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phòng điều hành AI</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#17213a;--line:#c5cddd;--boss:#1f4fd1}
+@media(prefers-color-scheme:dark){:root{--bg:#131a2b;--card:#1c253a;--ink:#e8ecf5;--line:#394563;--boss:#3f6ee8}}
+body{margin:0 auto;max-width:760px;padding:12px;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px;box-sizing:border-box;max-width:100%}
+button{cursor:pointer}.go{background:var(--boss);border-color:var(--boss);color:#fff}
+details{margin:8px 0}summary{cursor:pointer;font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.row>*{flex:1;min-width:120px}
+.msg{background:var(--card);border-left:4px solid var(--line);padding:8px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{border-color:var(--boss);margin-left:32px}textarea{width:100%}
+</style>
+</head>
+<body>
+<h2>Phòng điều hành AI</h2>
+<details open><summary>1. Khóa API (chỉ cần điền hãng bạn có)</summary><div id="keys"></div>
+<label><input type="checkbox" id="remember"> Nhớ khóa trên máy này</label><br>
+<button id="load">Tải danh sách model</button></details>
+<details open><summary>2. Nhân sự (người đầu tiên là Trưởng nhóm)</summary><div id="team"></div>
+<button id="add">Thêm nhân sự</button></details>
+<datalist id="m-openai"></datalist><datalist id="m-gemini"></datalist><datalist id="m-claude"></datalist><datalist id="m-openrouter"></datalist>
+<div id="chat"></div>
+<textarea id="input" rows="3" placeholder="Giao nhiệm vụ cho cả đội, hoặc @Tên để ra lệnh riêng"></textarea>
+<div class="row"><button class="go" id="send">Giao việc</button><button id="stop">Dừng</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const P={openrouter:'OpenRouter (nhiều AI, 1 khóa)',openai:'ChatGPT',gemini:'Gemini',claude:'Claude'};
+const roles=[['Trưởng nhóm','lập kế hoạch, phân công, tổng hợp'],['Phân tích','làm rõ yêu cầu, chia nhỏ vấn đề'],['Nghiên cứu','cung cấp kiến thức, nêu điều chưa chắc chắn'],['Lập trình','viết mã chạy được'],['Toán học','suy luận, tính toán từng bước'],['Viết nội dung','viết rõ ràng, tự nhiên'],['Sáng tạo','đề xuất ý tưởng khác biệt'],['Phản biện','tìm lỗ hổng, rủi ro'],['Kiểm tra','kiểm chứng kết quả, thử lại'],['Biên tập','rút gọn, trình bày']];
+let saved={};try{saved=JSON.parse(localStorage.getItem('toai'))||{}}catch(e){}
+const keys=saved.keys||{};
+let team=saved.team||roles.map(r=>({name:r[0],job:r[1],p:'openrouter',model:''}));
+let history='',ctrl;
+team.forEach(m=>{if(!m.model&&m.p==='openrouter')m.model='openrouter/free'});
+function save(){try{localStorage.setItem('toai',JSON.stringify({team,keys:$('remember').checked?keys:{}}))}catch(e){}}
+$('remember').checked=!!saved.keys&&Object.keys(saved.keys).length>0;
+$('remember').onchange=save;
+function el(tag,props,parent){const e=Object.assign(document.createElement(tag),props);parent&&parent.append(e);return e}
+for(const p in P){const i=el('input',{type:'password',placeholder:P[p],value:keys[p]||''},el('div',{className:'row'},$('keys')));i.oninput=()=>{keys[p]=i.value.trim();save()}}
+function drawTeam(){$('team').textContent='';team.forEach((m,n)=>{
+ const r=el('div',{className:'row'},$('team'));
+ const f=(k,ph)=>{const i=el('input',{value:m[k],placeholder:ph},r);i.oninput=()=>{m[k]=i.value.trim();save()};return i};
+ f('name','Tên');f('job','Vai trò');
+ const s=el('select',{},r);for(const p in P)el('option',{value:p,textContent:P[p]},s);
+ s.value=m.p;const mi=f('model','Chọn model');mi.setAttribute('list','m-'+m.p);
+ s.onchange=()=>{m.p=s.value;m.model='';save();drawTeam()};
+ if(n)el('button',{textContent:'Xóa',onclick:()=>{team.splice(n,1);save();drawTeam()}},r);
+})}
+$('add').onclick=()=>{team.push({name:'AI '+(team.length+1),job:'hỗ trợ',p:'openrouter',model:''});save();drawTeam()};
+drawTeam();
+async function http(url,opt){for(let n=1;;n++){try{
+ const r=await fetch(url,opt),t=await r.text();let d;
+ try{d=JSON.parse(t)}catch(e){throw Error('Máy chủ trả dữ liệu hỏng (mã '+r.status+')')}
+ if(!r.ok||d.error)throw Error(d.error?.message||r.status);return d
+}catch(e){if(n===3||e.name==='AbortError')throw e;await new Promise(f=>setTimeout(f,4000*n))}}}
+const claudeHead=()=>({'x-api-key':keys.claude,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true','content-type':'application/json'});
+const base={openai:'https://api.openai.com/v1',openrouter:'https://openrouter.ai/api/v1'};
+const G='https://generativelanguage.googleapis.com/v1beta/';
+$('load').onclick=async()=>{for(const p in P){if(!keys[p])continue;try{
+ let ids;
+ if(p==='gemini')ids=(await http(G+'models?pageSize=200',{headers:{'x-goog-api-key':keys[p]}})).models.map(m=>m.name.replace('models/',''));
+ else ids=(await http(p==='claude'?'https://api.anthropic.com/v1/models?limit=100':base[p]+'/models',{headers:p==='claude'?claudeHead():{Authorization:'Bearer '+keys[p]}})).data.map(m=>m.id);
+ $('m-'+p).textContent='';ids.forEach(v=>el('option',{value:v},$('m-'+p)));
+ say('Hệ thống',P[p]+': đã tải '+ids.length+' model. Bấm ô "Chọn model" để chọn.');
+}catch(e){say('Hệ thống',P[p]+': '+e.message)}}};
+async function ask(m,prompt){
+ if(!keys[m.p]||!m.model)throw Error(m.name+' chưa có khóa API hoặc model');
+ const sys=`Bạn là ${m.name} trong một đội AI. Nhiệm vụ của bạn: ${m.job}. Người dùng là sếp, có quyền quyết định cuối cùng. Trả lời bằng tiếng Việt, ngắn gọn.`;
+ const o={method:'POST',signal:ctrl.signal};
+ if(m.p==='gemini'){const d=await http(G+'models/'+m.model+':generateContent',{...o,headers:{'x-goog-api-key':keys.gemini,'content-type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:[{parts:[{text:prompt}]}]})});return d.candidates[0].content.parts.map(x=>x.text||'').join('')}
+ if(m.p==='claude'){const d=await http('https://api.anthropic.com/v1/messages',{...o,headers:claudeHead(),body:JSON.stringify({model:m.model,max_tokens:4000,system:sys,messages:[{role:'user',content:prompt}]})});return d.content.map(x=>x.text||'').join('')}
+ const d=await http(base[m.p]+'/chat/completions',{...o,headers:{Authorization:'Bearer '+keys[m.p],'content-type':'application/json'},body:JSON.stringify({model:m.model,messages:[{role:'system',content:sys},{role:'user',content:prompt}]})});
+ return d.choices[0].message.content}
+function say(who,text,me){const d=el('div',{className:'msg'+(me?' me':'')},$('chat'));el('b',{textContent:who+'\n'},d);d.append(text);d.scrollIntoView({block:'nearest'})}
+function approve(){return new Promise(done=>{const r=el('div',{className:'row'},$('chat'));
+ const i=el('input',{placeholder:'Góp ý sửa kế hoạch (nếu có)'},r);
+ const end=v=>{r.remove();done(v)};
+ el('button',{className:'go',textContent:'Duyệt',onclick:()=>end(i.value)},r);
+ el('button',{textContent:'Hủy',onclick:()=>end(null)},r);
+ ctrl.signal.addEventListener('abort',()=>end(null))})}
+async function run(task){
+ const at=team.find(m=>task.startsWith('@'+m.name));
+ if(at){const a=await ask(at,history+'\nSếp ra lệnh: '+task);say(at.name,a);history+=`\nSếp: ${task}\n${at.name}: ${a}`;return}
+ const lead=team[0];
+ const raw=await ask(lead,`${history}\nNhiệm vụ của sếp: ${task}\nĐội ngũ:\n${team.slice(1).map(m=>m.name+': '+m.job).join('\n')}\nChỉ chọn người thật sự cần. Trả về duy nhất JSON theo thứ tự làm việc: [{"name":"tên","work":"việc"}]`);
+ const plan=JSON.parse(raw.slice(raw.indexOf('['),raw.lastIndexOf(']')+1));
+ say(lead.name+' đề xuất phân công',plan.map((s,i)=>`${i+1}. ${s.name}: ${s.work}`).join('\n'));
+ const note=await approve();if(note===null)return say('Hệ thống','Đã hủy.');
+ let board=`${history}\nNhiệm vụ: ${task}\nChỉ đạo của sếp: ${note}`;
+ for(const s of plan){const m=team.find(x=>x.name===s.name);if(!m)continue;
+  const a=await ask(m,`${board}\n\nViệc của bạn: ${s.work}`);say(m.name,a);board+=`\n\n[${m.name}] ${a}`}
+ const final=await ask(lead,board+'\n\nTổng hợp thành kết quả cuối cùng cho sếp. Sửa các lỗi đã được chỉ ra, nêu điểm còn bất đồng.');
+ say('Kết quả trình sếp',final);history+=`\nSếp: ${task}\nKết quả: ${final}`}
+$('send').onclick=async()=>{const t=$('input').value.trim();if(!t)return;
+ $('send').disabled=true;ctrl=new AbortController();say('Sếp',t,true);$('input').value='';
+ try{await run(t)}catch(e){say('Hệ thống',e.name==='AbortError'?'Đã dừng.':'Lỗi: '+e.message)}
+ $('send').disabled=false};
+$('stop').onclick=()=>ctrl&&ctrl.abort();
+</script>
+</body>
+</html>
